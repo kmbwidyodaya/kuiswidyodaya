@@ -9,6 +9,7 @@
   let bgmTimer = null;
   let lastSfxKey = '';
   let lastPhaseKey = '';
+  let lastRenderSignature = null;
   let lobbyCountdownTarget = null;
   let lobbyServerOffset = 0;
   let lobbyCountdownTimer = null;
@@ -123,6 +124,7 @@
       const data = await response.json();
       render(data);
     } catch (error) {
+      lastRenderSignature = null;
       game.innerHTML = '<div class="lobby-card"><h2>Gagal memuat kuis</h2><p>Coba muat ulang halaman.</p></div>';
       fitGameViewport();
     }
@@ -167,6 +169,15 @@
   }
 
   function render(data) {
+    const renderState = { ...data };
+    delete renderState.server_time;
+    const renderSignature = JSON.stringify(renderState);
+    if (renderSignature === lastRenderSignature) {
+      updateCurrentTimer(data);
+      return;
+    }
+    lastRenderSignature = renderSignature;
+
     const player = data.player;
     if (data.status === 'SCHEDULED') {
       document.body.classList.remove('is-winner');
@@ -380,6 +391,20 @@
         if (player.answer_correct) playCorrect(); else playWrong();
       }
     }
+  }
+
+  function updateCurrentTimer(data) {
+    if (!data.phase_ends_at) return;
+    const seconds = Math.max(
+      0,
+      (Date.parse(data.phase_ends_at) - Date.parse(data.server_time)) / 1000
+    );
+    const timer = document.getElementById('timer');
+    const bar = document.getElementById('timer-bar');
+    const nextTime = document.getElementById('next-question-time');
+    if (timer) timer.textContent = Math.ceil(seconds);
+    if (bar) bar.style.width = `${Math.max(0, Math.min(100, seconds * 10))}%`;
+    if (nextTime) nextTime.textContent = Math.ceil(seconds);
   }
 
   function startClientTimer(initialSeconds) {
