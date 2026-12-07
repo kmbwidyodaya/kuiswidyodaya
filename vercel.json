@@ -1,15 +1,3 @@
 {
-  "buildCommand": "python manage.py collectstatic --noinput",
-  "builds": [
-    {
-      "src": "quizproject/wsgi.py",
-      "use": "@vercel/python"
-    }
-  ],
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "/quizproject/wsgi.py"
-    }
-  ]
+  "$schema": "https://openapi.vercel.sh/vercel.json"
 }
