@@ -58,6 +58,6 @@ ALLOWED_HOSTS=localhost,domain-vercel-anda.vercel.app
 
 1. Tambahkan environment variable `DATABASE_URL`, `SECRET_KEY`, `DEBUG=False`, dan `ALLOWED_HOSTS`.
 2. Gunakan Neon/Supabase atau PostgreSQL lain dengan connection pooling.
-3. Import repository ke Vercel. `vercel.json` menjalankan Django melalui WSGI.
+3. Import repository ke Vercel. `vercel.json` menjalankan Django melalui WSGI dan menjalankan `collectstatic` agar manifest WhiteNoise tersedia.
 4. Jalankan migrasi dari shell lokal terhadap database produksi atau tambahkan proses migrasi deployment yang tersedia.
 5. Aplikasi menyinkronkan fase berdasarkan waktu server; browser hanya menampilkan dan mengirim jawaban. Status dibaca dari cache ringan, sedangkan jawaban dan eliminasi disimpan atomik di database.
