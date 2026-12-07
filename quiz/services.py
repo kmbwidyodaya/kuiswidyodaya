@@ -123,10 +123,33 @@ def distribute_prizes(session):
         session.save(update_fields=['prize_distributed'])
 
 
-@transaction.atomic
+def _session_needs_sync(session, now):
+    if session.status == QuizSession.Status.FINISHED:
+        return not session.prize_distributed
+    if not session.session_questions.exists():
+        return True
+    if session.status == QuizSession.Status.LIVE and now < session.starts_at:
+        return True
+    if session.status == QuizSession.Status.SCHEDULED:
+        return now >= session.starts_at
+    if session.status == QuizSession.Status.LIVE:
+        return not session.phase_ends_at or now >= session.phase_ends_at
+    return False
+
+
 def sync_session(session_id):
+    session = QuizSession.objects.get(pk=session_id)
+    if not _session_needs_sync(session, timezone.now()):
+        return session
+    return _sync_session_locked(session_id)
+
+
+@transaction.atomic
+def _sync_session_locked(session_id):
     session = QuizSession.objects.select_for_update().get(pk=session_id)
     now = timezone.now()
+    if not _session_needs_sync(session, now):
+        return session
     questions = list(session.session_questions.select_related('question').order_by('order'))
 
     # A session accidentally left LIVE before starts_at must remain scheduled.

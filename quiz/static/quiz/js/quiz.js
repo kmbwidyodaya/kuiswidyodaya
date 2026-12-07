@@ -133,19 +133,36 @@
     button.disabled = true;
     document.querySelectorAll('.option').forEach(item => item.disabled = true);
     const body = new URLSearchParams({ option });
-    const response = await fetch(config.answerUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': config.csrfToken },
-      body
-    });
-    const data = await response.json();
+    let response;
+    try {
+      response = await fetch(config.answerUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': config.csrfToken },
+        body
+      });
+    } catch (error) {
+      console.error('Gagal mengirim jawaban:', error);
+      document.querySelectorAll('.option').forEach(item => item.disabled = false);
+      alert('Koneksi ke server terputus. Silakan coba lagi.');
+      return;
+    }
+
+    let data;
+    try {
+      data = await response.json();
+    } catch (error) {
+      console.error('Respons pengiriman jawaban bukan JSON:', error);
+      document.querySelectorAll('.option').forEach(item => item.disabled = false);
+      alert(`Server gagal memproses jawaban (HTTP ${response.status}). Muat ulang halaman jika masalah berlanjut.`);
+      return;
+    }
     if (response.ok) {
       button.classList.add('selected');
       button.querySelector('.answer-label')?.remove();
       button.insertAdjacentHTML('beforeend', `<span class="answer-label">${lockIcon}Jawabanmu</span>`);
     } else {
       document.querySelectorAll('.option').forEach(item => item.disabled = false);
-      alert(data.detail || 'Jawaban belum dapat dikirim.');
+      alert(data.detail || `Jawaban belum dapat dikirim (HTTP ${response.status}).`);
     }
   }
 

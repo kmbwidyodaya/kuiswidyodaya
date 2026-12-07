@@ -1,5 +1,6 @@
 import datetime
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -46,6 +47,13 @@ class ScheduledSessionTests(TestCase):
         self.assertEqual(payload['status'], QuizSession.Status.SCHEDULED)
         self.assertEqual(payload['waiting_count'], 1)
         self.assertNotIn('question', payload)
+
+    def test_syncing_unchanged_scheduled_session_does_not_take_a_write_lock(self):
+        with patch('quiz.services._sync_session_locked', return_value=self.session) as locked_sync:
+            session = sync_session(self.session.pk)
+
+        self.assertEqual(session.status, QuizSession.Status.SCHEDULED)
+        locked_sync.assert_not_called()
 
     def test_main_sekarang_joins_next_session_and_opens_its_lobby(self):
         self.client.post('/', {'name': 'Pemain Berikutnya'})
