@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ session.title }}</title>
+  <link rel="stylesheet" href="{% static 'quiz/css/app.css' %}">
+</head>
+<body class="quiz-page">
+  <div class="confetti"></div>
+  <button class="mute-button" id="mute-button" type="button" aria-label="Aktifkan atau matikan audio">🔊</button>
+  <main class="game-shell" id="game">
+    <div class="loading">Memuat kuis...</div>
+  </main>
+  <script>
+    window.QUIZ_CONFIG = {
+      sessionId: {{ session.pk }},
+      statusUrl: "{% url 'quiz:status' session.pk %}",
+      answerUrl: "{% url 'quiz:answer' session.pk %}",
+      joinUrlTemplate: "{% url 'quiz:join' 0 %}",
+      logoUrl: "{% static 'quiz/images/widyodaya-logo.png' %}",
+      giftLogoUrl: "{% static 'quiz/images/logo-hadiah.png' %}",
+      coinLogoUrl: "{% static 'quiz/images/logo-koin-widyodaya.png' %}",
+      csrfToken: "{{ csrf_token }}"
+    };
+  </script>
+  <script src="{% static 'quiz/js/quiz.js' %}"></script>
+</body>
+</html>

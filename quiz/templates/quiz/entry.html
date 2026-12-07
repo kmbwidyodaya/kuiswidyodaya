@@ -1,0 +1,36 @@
+{% load static %}
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Masuk Kuis Widyodaya</title>
+  <link rel="stylesheet" href="{% static 'quiz/css/app.css' %}">
+</head>
+<body class="entry-page">
+  <main class="entry-card">
+    <img class="game-logo entry-logo" src="{% static 'quiz/images/widyodaya-logo.png' %}" alt="Kuis Widyodaya">
+    <h1>Siap menjawab?</h1>
+    <p>Masukkan nama pemain untuk bergabung.</p>
+    {% if error %}<div class="form-error">{{ error }}</div>{% endif %}
+    <form method="post" id="entry-form">
+      {% csrf_token %}
+      <label for="name">Nama pemain</label>
+      <input id="name" name="name" maxlength="80" autocomplete="nickname" required>
+      <button class="primary-button" type="submit" id="enter-button">Main Sekarang</button>
+    </form>
+  </main>
+  <script>
+    const savedName = localStorage.getItem('quizPlayerName');
+    if (savedName) document.querySelector('#name').value = savedName;
+    const form = document.getElementById('entry-form');
+    form.addEventListener('submit', () => {
+      const name = document.getElementById('name').value.trim();
+      if (name) localStorage.setItem('quizPlayerName', name);
+      const button = document.getElementById('enter-button');
+      button.disabled = true;
+      button.textContent = 'Menghubungkan...';
+    });
+  </script>
+</body>
+</html>

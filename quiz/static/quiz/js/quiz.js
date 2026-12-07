@@ -1,0 +1,391 @@
+(function () {
+  const config = window.QUIZ_CONFIG;
+  const game = document.getElementById('game');
+  const muteButton = document.getElementById('mute-button');
+  const lockIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 1 1 8 0v3"></path></svg>';
+  const coinIcon = `<img class="coin-icon" src="${escapeHtml(config.coinLogoUrl)}" alt="">`;
+  let muted = localStorage.getItem('quizMuted') === 'true';
+  let audioContext = null;
+  let bgmTimer = null;
+  let lastSfxKey = '';
+  let lastPhaseKey = '';
+  let lobbyCountdownTarget = null;
+  let lobbyServerOffset = 0;
+  let lobbyCountdownTimer = null;
+
+  muteButton.textContent = muted ? '🔇' : '🔊';
+
+  function ensureAudio() {
+    if (!audioContext) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (AudioContext) audioContext = new AudioContext();
+    }
+    if (audioContext && audioContext.state === 'suspended') audioContext.resume();
+  }
+
+  function tone(frequency, duration, volume, delay) {
+    if (muted || !audioContext) return;
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.frequency.value = frequency;
+    oscillator.type = 'sine';
+    gain.gain.setValueAtTime(volume, audioContext.currentTime + (delay || 0));
+    gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + (delay || 0) + duration);
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(audioContext.currentTime + (delay || 0));
+    oscillator.stop(audioContext.currentTime + (delay || 0) + duration);
+  }
+
+  function playCorrect() {
+    ensureAudio();
+    tone(523, .16, .08, 0); tone(659, .16, .08, .12); tone(784, .25, .08, .24);
+  }
+
+  function playWrong() {
+    ensureAudio();
+    tone(220, .22, .08, 0); tone(174, .32, .08, .18);
+  }
+
+  function startBgm() {
+    if (bgmTimer || muted) return;
+    ensureAudio();
+    let step = 0;
+    bgmTimer = setInterval(() => {
+      if (muted) return;
+      tone([261, 329, 392, 329][step++ % 4], .35, .018);
+    }, 900);
+  }
+
+  muteButton.addEventListener('click', () => {
+    muted = !muted;
+    localStorage.setItem('quizMuted', String(muted));
+    muteButton.textContent = muted ? '🔇' : '🔊';
+    if (muted && bgmTimer) {
+      clearInterval(bgmTimer);
+      bgmTimer = null;
+    } else if (!muted) startBgm();
+  });
+  document.addEventListener('pointerdown', () => {
+    ensureAudio();
+    startBgm();
+  }, { once: true });
+
+  function formatCountdown(seconds) {
+    const value = Math.max(0, Math.ceil(seconds));
+    const hours = Math.floor(value / 3600);
+    const minutes = Math.floor((value % 3600) / 60);
+    const secs = value % 60;
+    return { hours, minutes, secs };
+  }
+
+  function updateLobbyCountdown() {
+    if (lobbyCountdownTarget === null) return;
+    const time = formatCountdown(
+      (lobbyCountdownTarget - (Date.now() + lobbyServerOffset)) / 1000
+    );
+    const hours = document.getElementById('lobby-hours');
+    const minutes = document.getElementById('lobby-minutes');
+    const seconds = document.getElementById('lobby-seconds');
+    if (hours && minutes && seconds) {
+      hours.textContent = String(time.hours).padStart(2, '0');
+      minutes.textContent = String(time.minutes).padStart(2, '0');
+      seconds.textContent = String(time.secs).padStart(2, '0');
+    }
+  }
+
+  function updateLobbyPlayerCount(count) {
+    const playerCount = document.getElementById('lobby-player-count');
+    if (playerCount) {
+      playerCount.textContent = `${Number(count || 0).toLocaleString('id-ID')} pemain sedang menunggu`;
+    }
+  }
+
+  function stopLobbyCountdown() {
+    if (lobbyCountdownTimer) {
+      clearInterval(lobbyCountdownTimer);
+      lobbyCountdownTimer = null;
+    }
+    lobbyCountdownTarget = null;
+  }
+
+  function fitGameViewport() {
+    if (!document.body.classList.contains('quiz-page')) return;
+    document.body.classList.toggle('allow-page-scroll', game.scrollHeight > window.innerHeight + 1);
+  }
+
+  window.addEventListener('resize', fitGameViewport);
+
+  async function fetchStatus() {
+    try {
+      const response = await fetch(config.statusUrl, { headers: { 'Cache-Control': 'no-cache' } });
+      if (!response.ok) throw new Error('Gagal memuat status');
+      const data = await response.json();
+      render(data);
+    } catch (error) {
+      game.innerHTML = '<div class="lobby-card"><h2>Gagal memuat kuis</h2><p>Coba muat ulang halaman.</p></div>';
+      fitGameViewport();
+    }
+  }
+
+  async function submitAnswer(option, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    document.querySelectorAll('.option').forEach(item => item.disabled = true);
+    const body = new URLSearchParams({ option });
+    const response = await fetch(config.answerUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': config.csrfToken },
+      body
+    });
+    const data = await response.json();
+    if (response.ok) {
+      button.classList.add('selected');
+      button.querySelector('.answer-label')?.remove();
+      button.insertAdjacentHTML('beforeend', `<span class="answer-label">${lockIcon}Jawabanmu</span>`);
+    } else {
+      document.querySelectorAll('.option').forEach(item => item.disabled = false);
+      alert(data.detail || 'Jawaban belum dapat dikirim.');
+    }
+  }
+
+  function render(data) {
+    const player = data.player;
+    if (data.status === 'SCHEDULED') {
+      document.body.classList.remove('is-winner');
+      const startTimestamp = Date.parse(data.starts_at);
+      if (
+        document.body.classList.contains('is-lobby') &&
+        lobbyCountdownTarget === startTimestamp &&
+        document.getElementById('lobby-hours')
+      ) {
+        updateLobbyCountdown();
+        updateLobbyPlayerCount(data.waiting_count);
+        return;
+      }
+
+      document.body.classList.add('is-lobby');
+      stopLobbyCountdown();
+      lobbyCountdownTarget = startTimestamp;
+      lobbyServerOffset = Date.parse(data.server_time) - Date.now();
+      game.innerHTML = `
+        <div class="lobby-home">
+          <img class="game-logo lobby-logo" src="${config.logoUrl}" alt="Kuis Widyodaya">
+          <section class="lobby-card">
+            <h1>Total Hadiah Sesi Berikutnya</h1>
+            <div class="lobby-prize">
+              <strong>${Number(data.total_prize).toLocaleString('id-ID')}</strong>
+              ${coinIcon}
+            </div>
+            <h2>Sesi Dimulai Dalam</h2>
+            <div class="countdown">
+              <span id="lobby-hours"></span><b>:</b>
+              <span id="lobby-minutes"></span><b>:</b>
+              <span id="lobby-seconds"></span>
+            </div>
+          </section>
+          <p class="lobby-player-count" id="lobby-player-count">${Number(data.waiting_count || 0).toLocaleString('id-ID')} pemain sedang menunggu</p>
+          <button class="reminder-button" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+            Ingatkan Saya
+          </button>
+        </div>`;
+      updateLobbyCountdown();
+      updateLobbyPlayerCount(data.waiting_count);
+      lobbyCountdownTimer = setInterval(updateLobbyCountdown, 1000);
+      fitGameViewport();
+      return;
+    }
+    stopLobbyCountdown();
+    document.body.classList.remove('is-lobby');
+    const logoMarkup = `<img class="game-logo gameplay-logo" src="${config.logoUrl}" alt="Kuis Widyodaya">`;
+    if (data.status === 'FINISHED') {
+      const winner = player.is_winner === true;
+      document.body.classList.toggle('is-winner', winner);
+      const nextSessionLabel = data.next_session
+        ? new Date(data.next_session.starts_at).toLocaleString('id-ID', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+        : null;
+      const nextSessionMarkup = data.next_session
+        ? `<form class="next-session-reminder" method="post" action="${escapeHtml(config.joinUrlTemplate.replace(/\/0\/join\/$/, `/${data.next_session.id}/join/`))}">
+            <input type="hidden" name="csrfmiddlewaretoken" value="${escapeHtml(config.csrfToken)}">
+            <span>Sesi Kuis berikutnya ${escapeHtml(nextSessionLabel)}</span>
+            <button class="result-reminder-button" type="submit">Main Sekarang</button>
+          </form>`
+        : '<div class="next-session-reminder">Sesi berikutnya belum dijadwalkan</div>';
+      let content;
+      if (winner) {
+        content = `
+          <div class="winner-results">
+            ${logoMarkup}
+            <section class="winner-card">
+              <h2>SELAMAT! KAMU MENANG</h2>
+              <div class="winner-prize">
+                ${coinIcon}
+                <strong>${Number(player.prize_earned).toLocaleString('id-ID')}</strong>
+              </div>
+            </section>
+            <div class="winner-stats">
+              <section>
+                <strong>Total Hadiah</strong>
+                <span>${Number(data.total_prize).toLocaleString('id-ID')} Koin</span>
+              </section>
+              <section>
+                <strong>Total Pemenang</strong>
+                <span>${Number(data.winners_count).toLocaleString('id-ID')} dari ${Number(data.total_players).toLocaleString('id-ID')} pemain</span>
+              </section>
+            </div>
+            ${nextSessionMarkup}
+          </div>`;
+      } else {
+        document.body.classList.remove('is-winner');
+        const survival = player.joined_late
+          ? 'Kamu masuk terlambat dan menjadi penonton.'
+          : (player.eliminated_on_question
+            ? `Kamu bertahan sampai soal ${player.eliminated_on_question}.`
+            : 'Kamu belum menjawab semua soal dengan benar.');
+        const winnerShare = data.winners_count
+          ? Math.floor(Number(data.total_prize) / data.winners_count)
+          : 0;
+        const consolationCard = player.eliminated_by_wrong_answer
+          ? `<div class="consolation-card">
+              <div class="consolation-gift"><img src="${escapeHtml(config.giftLogoUrl)}" alt="Hadiah koin"></div>
+              <div class="consolation-copy">
+                <p class="consolation-thanks">Terima kasih sudah bermain Kuis Widyodaya.</p>
+                <div class="consolation-earned">
+                  <span>Kamu mendapat</span>
+                  <span class="consolation-amount">${coinIcon}<strong>${Number(player.prize_earned || 0).toLocaleString('id-ID')}</strong></span>
+                </div>
+              </div>
+            </div>`
+          : '';
+        content = `
+          <div class="eliminated-results">
+            <div class="result-card eliminated-result">
+              <p class="share-caption">Hadiah dibagikan rata kepada ${data.winners_count} pemenang</p>
+              <div class="earned">${winnerShare.toLocaleString('id-ID')} ${coinIcon}</div>
+              <p class="total-summary">Total hadiah ${Number(data.total_prize).toLocaleString('id-ID')} · ${data.total_players} pemain</p>
+            </div>
+            <h2 class="survival-message">${escapeHtml(survival)}</h2>
+            ${consolationCard}
+          </div>`;
+      }
+      game.innerHTML = winner ? content : `${logoMarkup}${content}${nextSessionMarkup}`;
+      fitGameViewport();
+      return;
+    }
+
+    document.body.classList.remove('is-winner');
+    const active = player.status === 'ACTIVE';
+    const phaseEnd = new Date(data.phase_ends_at);
+    const serverNow = new Date(data.server_time);
+    const remain = Math.max(0, (phaseEnd - serverNow) / 1000);
+    const optionsRevealed = data.options_revealed !== false;
+    const progress = data.question_total ? Array.from({length: data.question_total}, (_, i) =>
+      `<i class="${i < data.question_number ? 'done' : ''}"></i>`).join('') : '';
+
+    const options = (optionsRevealed ? Object.entries(data.options || {}) : []).map(([letter, text]) => {
+      let classes = 'option';
+      const selected = player.answer === letter;
+      const revealing = data.phase === 'REVEAL' || data.status === 'FINISHED';
+      const correct = revealing && letter === data.correct_option;
+      const incorrectSelection = revealing && selected && player.answer_correct === false &&
+        (active || player.eliminated_on_question === data.question_number);
+      if (!active) classes += ' spectator-option';
+      if (revealing) {
+        if (correct) classes += ' correct';
+        else if (incorrectSelection) classes += ' wrong';
+      } else if (selected) {
+        classes += ' selected';
+      }
+      return `<button class="${classes}" data-option="${letter}" ${!active || data.phase !== 'QUESTION' || player.answer ? 'disabled' : ''}>
+        <span class="letter">${letter}</span><span>${escapeHtml(text)}</span>
+        ${selected ? `<span class="answer-label">${revealing ? '' : lockIcon}Jawabanmu</span>` : ''}
+        ${correct ? '<span class="check" aria-label="Jawaban benar">✓</span>' : ''}
+        ${incorrectSelection ? '<span class="wrong-mark" aria-label="Jawaban salah">×</span>' : ''}
+      </button>`;
+    }).join('');
+
+    const answeredWrong = player.eliminated_by_wrong_answer === true;
+    const spectatorBanner = `<div class="status-banner spectator-banner${answeredWrong ? ' eliminated-banner' : ''}">
+          <div class="spectator-title${answeredWrong ? ' eliminated-title' : ''}">
+            ${answeredWrong
+              ? '<span class="eliminated-icon" aria-hidden="true">×</span>'
+              : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>'}
+            <strong>${answeredWrong ? 'Jawabanmu Salah' : 'Mode Penonton'}</strong>
+          </div>
+          <div>${answeredWrong
+            ? 'Kamu salah menjawab. Tonton kuis sampai akhir untuk dapat <strong>Koin Widyodaya/Voucher!</strong>'
+            : player.joined_late
+              ? 'Kamu Terlambat! Datang sebelum sesi berikutnya dimulai untuk bermain Kuis'
+              : 'Tonton sampai akhir kuis untuk dapat <strong>Koin Widyodaya/Voucher</strong>'}</div>
+        </div>`;
+
+    game.innerHTML = `${logoMarkup}
+      <div class="top-panel ${active ? '' : 'spectator-panel'}">
+        <div>Pemain Saat Ini<strong>${data.active_count}</strong></div>
+        <div>Potensi Koinmu<strong>${coinIcon}${Number(data.potential_prize || data.total_prize).toLocaleString('id-ID')}</strong></div>
+      </div>
+      ${!active ? spectatorBanner : ''}
+      <div class="question-progress">${progress}</div>
+      <div class="question-meta"><span>Soal ${data.question_number}/${data.question_total}</span><span>${data.phase === 'REVEAL' ? 'PEMBAHASAN' : 'JAWAB SEKARANG'}</span></div>
+      <section class="question-card">
+        ${active && data.phase === 'QUESTION' ? `<div class="timer">
+          <div class="timer-ring" id="timer">${Math.ceil(remain)}</div>
+          <div class="timer-track"><i id="timer-bar" style="width:${Math.max(0, Math.min(100, remain * 10))}%"></i></div>
+        </div>` : ''}
+        <h2>${escapeHtml(data.question || '')}</h2>
+        ${!active ? `<div class="spectator-lock">${lockIcon}<strong>Hanya pemain aktif yang bisa menjawab</strong></div>` : ''}
+        ${optionsRevealed
+          ? `<div class="options">${options}</div>`
+          : `<div class="options-hidden-message" role="status" aria-live="polite">
+              <span class="options-ready-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <strong>Siap-siap pilih jawaban...</strong>
+            </div>`}
+        ${data.phase === 'REVEAL' ? `<div class="explanation"><strong>Jawaban benar: ${data.correct_option}</strong><br>${escapeHtml(data.explanation || '')}</div>` : ''}
+        ${data.phase === 'REVEAL' || !active ? `<div class="next-question" id="next-question">${data.question_number >= data.question_total ? 'Sesi selesai dalam' : 'Soal berikutnya dalam'} <strong id="next-question-time">${Math.ceil(remain)}</strong> detik</div>` : ''}
+      </section>`;
+
+    fitGameViewport();
+    document.querySelectorAll('.option:not(:disabled)').forEach(button => {
+      button.addEventListener('click', () => submitAnswer(button.dataset.option, button));
+    });
+    startClientTimer(remain);
+
+    if (data.phase === 'REVEAL' && player.answer != null) {
+      const sfxKey = `${data.session_id}-${data.question_number}-reveal`;
+      if (sfxKey !== lastSfxKey) {
+        lastSfxKey = sfxKey;
+        if (player.answer_correct) playCorrect(); else playWrong();
+      }
+    }
+  }
+
+  function startClientTimer(initialSeconds) {
+    const timer = document.getElementById('timer');
+    const bar = document.getElementById('timer-bar');
+    const nextTime = document.getElementById('next-question-time');
+    let seconds = initialSeconds;
+    clearInterval(window.quizTimer);
+    window.quizTimer = setInterval(() => {
+      seconds -= .25;
+      if (timer) timer.textContent = Math.max(0, Math.ceil(seconds));
+      if (bar) bar.style.width = `${Math.max(0, seconds * 10)}%`;
+      if (nextTime) nextTime.textContent = Math.max(0, Math.ceil(seconds));
+      if (seconds <= 0) clearInterval(window.quizTimer);
+    }, 250);
+  }
+
+  function escapeHtml(value) {
+    const div = document.createElement('div');
+    div.textContent = value == null ? '' : String(value);
+    return div.innerHTML;
+  }
+
+  fetchStatus();
+  setInterval(fetchStatus, 1000);
+})();

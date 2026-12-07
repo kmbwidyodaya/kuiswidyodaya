@@ -1,0 +1,384 @@
+import datetime
+from decimal import Decimal
+
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from .models import Answer, Participant, Question, QuizSession, SessionQuestion
+from .services import distribute_prizes, eligible_winners, sync_session
+
+
+class ScheduledSessionTests(TestCase):
+    def setUp(self):
+        self.question = Question.objects.create(
+            text='Ibukota Indonesia?',
+            option_a='Surabaya',
+            option_b='Jakarta',
+            option_c='Bandung',
+            option_d='Medan',
+            correct_option='B',
+            explanation='Jakarta adalah ibukota Indonesia.',
+        )
+        self.session = QuizSession.objects.create(
+            title='Kuis Uji',
+            starts_at=timezone.now() + datetime.timedelta(minutes=5),
+            status=QuizSession.Status.SCHEDULED,
+            question_seconds=10,
+            reveal_seconds=10,
+        )
+        SessionQuestion.objects.create(
+            session=self.session,
+            question=self.question,
+            order=1,
+        )
+
+    def test_join_before_start_is_active_and_stays_scheduled(self):
+        response = self.client.post('/', {'name': 'Pemain Serentak'})
+
+        self.assertEqual(response.status_code, 302)
+        participant = Participant.objects.get(session=self.session, name='Pemain Serentak')
+        self.assertEqual(participant.status, Participant.Status.ACTIVE)
+        self.assertFalse(participant.joined_late)
+
+        status = self.client.get(f'/api/session/{self.session.pk}/status/')
+        payload = status.json()
+        self.assertEqual(payload['status'], QuizSession.Status.SCHEDULED)
+        self.assertEqual(payload['waiting_count'], 1)
+        self.assertNotIn('question', payload)
+
+    def test_main_sekarang_joins_next_session_and_opens_its_lobby(self):
+        self.client.post('/', {'name': 'Pemain Berikutnya'})
+
+        response = self.client.post(f'/quiz/{self.session.pk}/join/')
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], f'/quiz/{self.session.pk}/')
+        participant = Participant.objects.get(session=self.session, name='Pemain Berikutnya')
+        self.assertEqual(participant.status, Participant.Status.ACTIVE)
+        self.assertFalse(participant.joined_late)
+
+    def test_session_starts_as_question_phase_for_all_players(self):
+        self.client.post('/', {'name': 'Pemain Serentak'})
+        participant = Participant.objects.get(session=self.session, name='Pemain Serentak')
+
+        self.session.starts_at = timezone.now() - datetime.timedelta(seconds=1)
+        self.session.save(update_fields=['starts_at'])
+
+        live = sync_session(self.session.pk)
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+
+        self.assertEqual(live.status, QuizSession.Status.LIVE)
+        self.assertEqual(live.phase, 'QUESTION')
+        self.assertEqual(payload['status'], QuizSession.Status.LIVE)
+        self.assertEqual(payload['phase'], 'QUESTION')
+        self.assertEqual(payload['question_number'], 1)
+        participant.refresh_from_db()
+        self.assertEqual(participant.status, Participant.Status.ACTIVE)
+
+    def test_new_question_order_appends_automatically_and_durations_are_optional(self):
+        question = Question.objects.create(
+            text='Hasil 2 + 2?',
+            option_a='3',
+            option_b='4',
+            option_c='5',
+            option_d='6',
+            correct_option='B',
+        )
+        session_question = SessionQuestion.objects.create(
+            session=self.session,
+            question=question,
+        )
+
+        self.assertEqual(session_question.order, 2)
+        self.assertIsNone(session_question.question_seconds)
+        self.assertIsNone(session_question.reveal_seconds)
+
+    def test_blank_question_duration_uses_session_default(self):
+        self.session.starts_at = timezone.now() - datetime.timedelta(seconds=1)
+        self.session.save(update_fields=['starts_at'])
+        before_sync = timezone.now()
+
+        live = sync_session(self.session.pk)
+
+        remaining = (live.phase_ends_at - before_sync).total_seconds()
+        self.assertAlmostEqual(remaining, self.session.question_seconds, delta=1)
+
+    def test_options_and_answers_are_unavailable_until_reveal_window(self):
+        now = timezone.now()
+        self.session.status = QuizSession.Status.LIVE
+        self.session.phase = 'QUESTION'
+        self.session.starts_at = now - datetime.timedelta(seconds=1)
+        self.session.phase_ends_at = now + datetime.timedelta(seconds=10)
+        self.session.option_reveal_seconds = 5
+        self.session.save()
+        participant = Participant.objects.create(session=self.session, name='Pemain Opsi')
+        client_session = self.client.session
+        client_session['participant_token'] = str(participant.token)
+        client_session.save()
+        cache.delete(f'quiz-status-{self.session.pk}')
+
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertFalse(payload['options_revealed'])
+        self.assertNotIn('options', payload)
+
+        response = self.client.post(
+            f'/api/session/{self.session.pk}/answer/',
+            {'option': 'B'},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(Answer.objects.filter(participant=participant).exists())
+
+        self.session.phase_ends_at = timezone.now() + datetime.timedelta(seconds=4)
+        self.session.save(update_fields=['phase_ends_at'])
+        cache.delete(f'quiz-status-{self.session.pk}')
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertTrue(payload['options_revealed'])
+        self.assertEqual(payload['options']['B'], 'Jakarta')
+
+        response = self.client.post(
+            f'/api/session/{self.session.pk}/answer/',
+            {'option': 'B'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Answer.objects.filter(participant=participant, option='B').exists())
+
+    def test_zero_option_reveal_seconds_shows_options_immediately(self):
+        self.session.status = QuizSession.Status.LIVE
+        self.session.phase = 'QUESTION'
+        self.session.starts_at = timezone.now() - datetime.timedelta(seconds=1)
+        self.session.phase_ends_at = timezone.now() + datetime.timedelta(seconds=10)
+        self.session.option_reveal_seconds = 0
+        self.session.save()
+        cache.delete(f'quiz-status-{self.session.pk}')
+
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+
+        self.assertTrue(payload['options_revealed'])
+        self.assertEqual(payload['options']['B'], 'Jakarta')
+
+    def test_spectator_status_distinguishes_wrong_answer_from_late_join(self):
+        next_question = Question.objects.create(
+            text='Hasil 2 + 2?',
+            option_a='3',
+            option_b='4',
+            option_c='5',
+            option_d='6',
+            correct_option='B',
+        )
+        SessionQuestion.objects.create(session=self.session, question=next_question, order=2)
+        self.session.status = QuizSession.Status.LIVE
+        self.session.phase = 'QUESTION'
+        self.session.current_question_index = 1
+        self.session.starts_at = timezone.now() - datetime.timedelta(minutes=1)
+        self.session.phase_ends_at = timezone.now() + datetime.timedelta(seconds=10)
+        self.session.save()
+        first_question = self.session.session_questions.get(order=1)
+        wrong_player = Participant.objects.create(
+            session=self.session,
+            name='Jawab Salah',
+            status=Participant.Status.SPECTATOR,
+            eliminated_on_question=1,
+        )
+        Answer.objects.create(
+            participant=wrong_player,
+            session_question=first_question,
+            option='A',
+        )
+        late_player = Participant.objects.create(
+            session=self.session,
+            name='Terlambat',
+            status=Participant.Status.SPECTATOR,
+            joined_late=True,
+        )
+        cache.delete(f'quiz-status-{self.session.pk}')
+
+        client_session = self.client.session
+        client_session['participant_token'] = str(wrong_player.token)
+        client_session.save()
+        wrong_payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertTrue(wrong_payload['player']['eliminated_by_wrong_answer'])
+
+        client_session = self.client.session
+        client_session['participant_token'] = str(late_player.token)
+        client_session.save()
+        late_payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertFalse(late_payload['player']['eliminated_by_wrong_answer'])
+
+    def test_answer_correctness_is_only_returned_during_reveal(self):
+        session_question = self.session.session_questions.get()
+        self.client.post('/', {'name': 'Pemain Jawab'})
+        participant = Participant.objects.get(session=self.session, name='Pemain Jawab')
+        self.session.status = QuizSession.Status.LIVE
+        self.session.phase = 'QUESTION'
+        self.session.starts_at = timezone.now() - datetime.timedelta(seconds=1)
+        self.session.phase_ends_at = timezone.now() + datetime.timedelta(seconds=10)
+        self.session.save()
+        Answer.objects.create(
+            participant=participant,
+            session_question=session_question,
+            option='A',
+        )
+        cache.delete(f'quiz-status-{self.session.pk}')
+
+        question_response = self.client.get(f'/api/session/{self.session.pk}/status/')
+        question_player = question_response.json()['player']
+        self.assertNotIn('correct_option', question_response.json())
+        self.assertNotIn('answer_correct', question_player)
+
+        self.session.phase = 'REVEAL'
+        self.session.save(update_fields=['phase'])
+        cache.delete(f'quiz-status-{self.session.pk}')
+        reveal_response = self.client.get(f'/api/session/{self.session.pk}/status/')
+        reveal_player = reveal_response.json()['player']
+        self.assertIn('answer_correct', reveal_player, reveal_response.json())
+        self.assertFalse(reveal_player['answer_correct'])
+
+        Answer.objects.filter(participant=participant, session_question=session_question).update(option='B')
+        cache.delete(f'quiz-status-{self.session.pk}')
+        reveal_player = self.client.get(
+            f'/api/session/{self.session.pk}/status/'
+        ).json()['player']
+        self.assertTrue(reveal_player['answer_correct'])
+
+
+class PrizeDistributionTests(TestCase):
+    def setUp(self):
+        self.session = QuizSession.objects.create(
+            title='Kuis Selesai',
+            starts_at=timezone.now() - datetime.timedelta(minutes=1),
+            status=QuizSession.Status.FINISHED,
+            phase='FINISHED',
+            total_prize=Decimal('1200000000'),
+            prize_distributed=True,
+        )
+        self.questions = [
+            Question.objects.create(
+                text=f'Soal {index}?',
+                option_a='Benar',
+                option_b='Salah',
+                option_c='Pilihan C',
+                option_d='Pilihan D',
+                correct_option='A',
+            )
+            for index in (1, 2)
+        ]
+        self.session_questions = [
+            SessionQuestion.objects.create(
+                session=self.session,
+                question=question,
+                order=index,
+            )
+            for index, question in enumerate(self.questions, start=1)
+        ]
+        self.winner = Participant.objects.create(
+            session=self.session,
+            name='Pemenang',
+            status=Participant.Status.ACTIVE,
+        )
+        for session_question in self.session_questions:
+            Answer.objects.create(
+                participant=self.winner,
+                session_question=session_question,
+                option='A',
+            )
+        self.spectator = Participant.objects.create(
+            session=self.session,
+            name='Penonton',
+            status=Participant.Status.SPECTATOR,
+        )
+        self.incomplete_player = Participant.objects.create(
+            session=self.session,
+            name='Belum Menjawab Semua',
+            status=Participant.Status.ACTIVE,
+        )
+        Answer.objects.create(
+            participant=self.incomplete_player,
+            session_question=self.session_questions[0],
+            option='B',
+        )
+
+    def test_only_players_answering_every_question_correctly_win(self):
+        distribute_prizes(self.session)
+
+        self.winner.refresh_from_db()
+        self.spectator.refresh_from_db()
+        self.incomplete_player.refresh_from_db()
+        self.assertEqual(self.winner.prize_earned, Decimal('1200000000'))
+        self.assertEqual(self.spectator.prize_earned, Decimal('0'))
+        self.assertEqual(self.incomplete_player.prize_earned, Decimal('0'))
+        self.assertEqual(self.incomplete_player.status, Participant.Status.SPECTATOR)
+        self.assertEqual(list(eligible_winners(self.session)), [self.winner])
+
+    def test_finished_status_counts_only_qualified_winners(self):
+        response = self.client.get(f'/api/session/{self.session.pk}/status/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['winners_count'], 1)
+
+    def test_integer_prize_is_split_by_rounding_each_winner_down(self):
+        self.session.total_prize = Decimal('10')
+        self.session.prize_distributed = False
+        self.session.save(update_fields=['total_prize', 'prize_distributed'])
+        additional_winners = [
+            Participant.objects.create(
+                session=self.session,
+                name=f'Pemenang {index}',
+                status=Participant.Status.ACTIVE,
+            )
+            for index in (2, 3)
+        ]
+        for participant in additional_winners:
+            for session_question in self.session_questions:
+                Answer.objects.create(
+                    participant=participant,
+                    session_question=session_question,
+                    option='A',
+                )
+
+        distribute_prizes(self.session)
+
+        for participant in [self.winner, *additional_winners]:
+            participant.refresh_from_db()
+            self.assertEqual(participant.prize_earned, Decimal('3'))
+        self.assertEqual(
+            sum(p.prize_earned for p in [self.winner, *additional_winners]),
+            Decimal('9'),
+        )
+
+    def test_wrong_answer_player_gets_ten_consolation_coins_per_correct_answer(self):
+        self.incomplete_player.status = Participant.Status.SPECTATOR
+        self.incomplete_player.eliminated_on_question = 2
+        self.incomplete_player.save(update_fields=['status', 'eliminated_on_question'])
+        Answer.objects.filter(
+            participant=self.incomplete_player,
+            session_question=self.session_questions[0],
+        ).update(option='A')
+        Answer.objects.create(
+            participant=self.incomplete_player,
+            session_question=self.session_questions[1],
+            option='B',
+        )
+
+        distribute_prizes(self.session)
+
+        self.incomplete_player.refresh_from_db()
+        self.assertEqual(self.incomplete_player.prize_earned, Decimal('10'))
+
+        client_session = self.client.session
+        client_session['participant_token'] = str(self.incomplete_player.token)
+        client_session.save()
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertTrue(payload['player']['eliminated_by_wrong_answer'])
+        self.assertEqual(payload['player']['prize_earned'], '10')
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    })
+    def test_cannot_join_a_finished_session(self):
+        response = self.client.post('/', {'name': 'Pemain Terlambat'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Belum ada sesi kuis yang tersedia')
+        self.assertFalse(Participant.objects.filter(name='Pemain Terlambat').exists())
