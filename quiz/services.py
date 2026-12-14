@@ -1,4 +1,3 @@
-from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal, ROUND_DOWN
 from django.db import transaction
@@ -39,19 +38,6 @@ def distribute_prizes(session):
     questions = list(
         session.session_questions.select_related('question').order_by('order')
     )
-    correct_options = {
-        question.pk: question.question.correct_option
-        for question in questions
-    }
-    correct_counts = defaultdict(int)
-    answers_by_question = {}
-    for participant_id, question_id, option in Answer.objects.filter(
-        session_question__session=session
-    ).values_list('participant_id', 'session_question_id', 'option'):
-        answers_by_question[(participant_id, question_id)] = option
-        if option == correct_options.get(question_id):
-            correct_counts[participant_id] += 1
-
     participants = list(
         session.participants.only(
             'pk',
@@ -70,15 +56,7 @@ def distribute_prizes(session):
         ):
             eliminated_index = participant.eliminated_on_question - 1
             if eliminated_index < len(questions):
-                eliminated_question = questions[eliminated_index]
-                eliminated_answer = answers_by_question.get(
-                    (participant.pk, eliminated_question.pk)
-                )
-                if (
-                    eliminated_answer is not None
-                    and eliminated_answer != eliminated_question.question.correct_option
-                ):
-                    award = correct_counts[participant.pk] * 10
+                award = 100
         consolation_awards[participant.pk] = award
 
     equal_share = (

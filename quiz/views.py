@@ -210,6 +210,11 @@ def status(request, session_id):
         'status': participant.status if participant else None,
         'joined_late': participant.joined_late if participant else False,
         'eliminated_on_question': participant.eliminated_on_question if participant else None,
+        'eligible_for_consolation': bool(
+            participant
+            and not participant.joined_late
+            and participant.eliminated_on_question
+        ),
         'eliminated_by_wrong_answer': False,
         'prize_earned': str(participant.prize_earned) if participant else '0',
         'is_winner': participant.pk in winner_ids if participant else False,

@@ -311,7 +311,7 @@
         const winnerShare = data.winners_count
           ? Math.floor(Number(data.total_prize) / data.winners_count)
           : 0;
-        const consolationCard = player.eliminated_by_wrong_answer
+        const consolationCard = player.eligible_for_consolation
           ? `<div class="consolation-card">
               <div class="consolation-gift"><img src="${escapeHtml(config.giftLogoUrl)}" alt="Hadiah koin"></div>
               <div class="consolation-copy">
@@ -327,7 +327,7 @@
           <div class="eliminated-results">
             <div class="result-card eliminated-result">
               <p class="share-caption">Hadiah dibagikan rata kepada ${data.winners_count} pemenang</p>
-              <div class="earned">${winnerShare.toLocaleString('id-ID')} ${coinIcon}</div>
+              <div class="earned">${coinIcon}${winnerShare.toLocaleString('id-ID')}</div>
               <p class="total-summary">Total hadiah ${Number(data.total_prize).toLocaleString('id-ID')} · ${data.total_players} pemain</p>
             </div>
             <h2 class="survival-message">${escapeHtml(survival)}</h2>
@@ -371,18 +371,27 @@
     }).join('');
 
     const answeredWrong = player.eliminated_by_wrong_answer === true;
+    const eligibleForConsolation = player.eligible_for_consolation === true;
+    const spectatorTitle = answeredWrong
+      ? 'Jawabanmu Salah'
+      : eligibleForConsolation
+        ? 'Kamu Tidak Menjawab'
+        : 'Mode Penonton';
+    const spectatorMessage = answeredWrong
+      ? 'Kamu salah menjawab. Tonton kuis sampai akhir untuk dapat <strong>Koin Widyodaya/Voucher!</strong>'
+      : eligibleForConsolation
+        ? 'Kamu tidak menjawab. Tonton kuis sampai akhir untuk dapat <strong>Koin Widyodaya/Voucher!</strong>'
+        : player.joined_late
+          ? 'Kamu Terlambat! Datang sebelum sesi berikutnya dimulai untuk bermain Kuis'
+          : 'Tonton sampai akhir kuis untuk dapat <strong>Koin Widyodaya/Voucher</strong>';
     const spectatorBanner = `<div class="status-banner spectator-banner${answeredWrong ? ' eliminated-banner' : ''}">
           <div class="spectator-title${answeredWrong ? ' eliminated-title' : ''}">
             ${answeredWrong
               ? '<span class="eliminated-icon" aria-hidden="true">×</span>'
               : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>'}
-            <strong>${answeredWrong ? 'Jawabanmu Salah' : 'Mode Penonton'}</strong>
+            <strong>${spectatorTitle}</strong>
           </div>
-          <div>${answeredWrong
-            ? 'Kamu salah menjawab. Tonton kuis sampai akhir untuk dapat <strong>Koin Widyodaya/Voucher!</strong>'
-            : player.joined_late
-              ? 'Kamu Terlambat! Datang sebelum sesi berikutnya dimulai untuk bermain Kuis'
-              : 'Tonton sampai akhir kuis untuk dapat <strong>Koin Widyodaya/Voucher</strong>'}</div>
+          <div>${spectatorMessage}</div>
         </div>`;
     const explanationBanner = data.phase === 'REVEAL' && data.explanation
       ? `<div class="explanation-banner" role="status">

@@ -2,8 +2,10 @@ import datetime
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from .models import Answer, Participant, Question, QuizSession, SessionQuestion
@@ -20,6 +22,109 @@ class NoAvailableSessionTests(TestCase):
         self.assertContains(response, 'alt="Maskot Kuis Widyodaya"')
         self.assertNotContains(response, 'Masukkan nama pemain')
         self.assertFalse(Participant.objects.exists())
+
+
+@override_settings(STORAGES={
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
+class ResetSessionAnswersAdminTests(TestCase):
+    def setUp(self):
+        admin_user = get_user_model().objects.create_superuser(
+            username='admin',
+            email='admin@example.com',
+            password='test-password',
+        )
+        self.client.force_login(admin_user)
+        self.session = QuizSession.objects.create(
+            title='Kuis untuk direset',
+            starts_at=timezone.now() - datetime.timedelta(minutes=5),
+            status=QuizSession.Status.FINISHED,
+            phase=QuizSession.Phase.FINISHED,
+            phase_ends_at=timezone.now(),
+            current_question_index=2,
+            total_prize=Decimal('300'),
+            prize_distributed=True,
+        )
+        question = Question.objects.create(
+            text='Pertanyaan reset',
+            option_a='A',
+            option_b='B',
+            option_c='C',
+            option_d='D',
+            correct_option='A',
+        )
+        session_question = SessionQuestion.objects.create(
+            session=self.session,
+            question=question,
+            order=1,
+        )
+        participant = Participant.objects.create(
+            session=self.session,
+            name='Peserta Reset',
+            status=Participant.Status.SPECTATOR,
+            joined_late=True,
+            eliminated_on_question=1,
+            prize_earned=Decimal('300'),
+        )
+        Answer.objects.create(
+            participant=participant,
+            session_question=session_question,
+            option='B',
+        )
+
+    def test_confirmed_action_resets_answers_participants_and_session(self):
+        cache.set(f'quiz-status-{self.session.pk}', {'status': 'FINISHED'})
+        changelist_url = reverse('admin:quiz_quizsession_changelist')
+        action_data = {
+            'action': 'reset_session_answers',
+            '_selected_action': str(self.session.pk),
+            'index': '0',
+        }
+
+        confirmation = self.client.post(changelist_url, action_data)
+
+        self.assertEqual(confirmation.status_code, 200)
+        self.assertContains(confirmation, 'Reset jawaban dan mulai ulang sesi')
+        self.assertTrue(Answer.objects.filter(session_question__session=self.session).exists())
+
+        response = self.client.post(
+            changelist_url,
+            {**action_data, 'confirm_reset': 'yes'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Answer.objects.filter(session_question__session=self.session).exists())
+        participant = Participant.objects.get(session=self.session)
+        self.assertEqual(participant.status, Participant.Status.ACTIVE)
+        self.assertFalse(participant.joined_late)
+        self.assertIsNone(participant.eliminated_on_question)
+        self.assertEqual(participant.prize_earned, 0)
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, QuizSession.Status.SCHEDULED)
+        self.assertEqual(self.session.phase, QuizSession.Phase.LOBBY)
+        self.assertIsNone(self.session.phase_ends_at)
+        self.assertEqual(self.session.current_question_index, 0)
+        self.assertFalse(self.session.prize_distributed)
+        self.assertIsNone(cache.get(f'quiz-status-{self.session.pk}'))
+
+    def test_action_refuses_multiple_selected_sessions(self):
+        other_session = QuizSession.objects.create(
+            title='Sesi lain',
+            starts_at=timezone.now() + datetime.timedelta(minutes=5),
+        )
+
+        response = self.client.post(
+            reverse('admin:quiz_quizsession_changelist'),
+            {
+                'action': 'reset_session_answers',
+                '_selected_action': [str(self.session.pk), str(other_session.pk)],
+                'index': '0',
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Answer.objects.filter(session_question__session=self.session).exists())
 
 
 class ScheduledSessionTests(TestCase):
@@ -411,7 +516,7 @@ class PrizeDistributionTests(TestCase):
             Decimal('9'),
         )
 
-    def test_wrong_answer_player_gets_ten_consolation_coins_per_correct_answer(self):
+    def test_wrong_answer_player_gets_100_consolation_coins(self):
         self.incomplete_player.status = Participant.Status.SPECTATOR
         self.incomplete_player.eliminated_on_question = 2
         self.incomplete_player.save(update_fields=['status', 'eliminated_on_question'])
@@ -428,14 +533,67 @@ class PrizeDistributionTests(TestCase):
         distribute_prizes(self.session)
 
         self.incomplete_player.refresh_from_db()
-        self.assertEqual(self.incomplete_player.prize_earned, Decimal('10'))
+        self.assertEqual(self.incomplete_player.prize_earned, Decimal('100'))
 
         client_session = self.client.session
         client_session['participant_token'] = str(self.incomplete_player.token)
         client_session.save()
         payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
         self.assertTrue(payload['player']['eliminated_by_wrong_answer'])
-        self.assertEqual(payload['player']['prize_earned'], '10')
+        self.assertTrue(payload['player']['eligible_for_consolation'])
+        self.assertEqual(payload['player']['prize_earned'], '100')
+
+    def test_player_who_does_not_answer_gets_100_consolation_coins(self):
+        self.incomplete_player.status = Participant.Status.SPECTATOR
+        self.incomplete_player.eliminated_on_question = 1
+        self.incomplete_player.save(update_fields=['status', 'eliminated_on_question'])
+        Answer.objects.filter(
+            participant=self.incomplete_player,
+        ).delete()
+
+        distribute_prizes(self.session)
+
+        self.incomplete_player.refresh_from_db()
+        self.assertEqual(self.incomplete_player.prize_earned, Decimal('100'))
+
+        client_session = self.client.session
+        client_session['participant_token'] = str(self.incomplete_player.token)
+        client_session.save()
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertFalse(payload['player']['eliminated_by_wrong_answer'])
+        self.assertTrue(payload['player']['eligible_for_consolation'])
+        self.assertEqual(payload['player']['prize_earned'], '100')
+
+    def test_late_participant_does_not_get_consolation(self):
+        late_participant = Participant.objects.create(
+            session=self.session,
+            name='Peserta Terlambat',
+            status=Participant.Status.SPECTATOR,
+            joined_late=True,
+            eliminated_on_question=2,
+        )
+        Answer.objects.create(
+            participant=late_participant,
+            session_question=self.session_questions[0],
+            option='A',
+        )
+        Answer.objects.create(
+            participant=late_participant,
+            session_question=self.session_questions[1],
+            option='B',
+        )
+
+        distribute_prizes(self.session)
+
+        late_participant.refresh_from_db()
+        self.assertEqual(late_participant.prize_earned, Decimal('0'))
+
+        client_session = self.client.session
+        client_session['participant_token'] = str(late_participant.token)
+        client_session.save()
+        payload = self.client.get(f'/api/session/{self.session.pk}/status/').json()
+        self.assertFalse(payload['player']['eligible_for_consolation'])
+        self.assertEqual(payload['player']['prize_earned'], '0')
 
     @override_settings(STORAGES={
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
