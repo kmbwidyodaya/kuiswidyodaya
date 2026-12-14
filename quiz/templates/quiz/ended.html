@@ -1,0 +1,23 @@
+{% load static %}
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kuis telah berakhir | Kuis Widyodaya</title>
+  <link rel="stylesheet" href="{% static 'quiz/css/app.css' %}">
+</head>
+<body class="quiz-page ended-page" data-background-music="on">
+  <main class="ended-shell">
+    <img class="game-logo ended-logo" src="{% static 'quiz/images/widyodaya-logo.png' %}" alt="Kuis Widyodaya">
+    <section class="ended-card" aria-labelledby="ended-title">
+      <div class="ended-message">
+        <h1 id="ended-title">Kuis ini telah berakhir.</h1>
+        <p>Sampai jumpa di sesi selanjutnya!</p>
+      </div>
+      <img class="ended-mascot" src="{% static 'quiz/images/mascot-kuis-widyodaya.png' %}" alt="Maskot Kuis Widyodaya">
+    </section>
+  </main>
+  {% include "quiz/_background_audio.html" %}
+</body>
+</html>

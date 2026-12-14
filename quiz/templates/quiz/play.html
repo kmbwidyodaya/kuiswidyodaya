@@ -7,9 +7,8 @@
   <title>{{ session.title }}</title>
   <link rel="stylesheet" href="{% static 'quiz/css/app.css' %}">
 </head>
-<body class="quiz-page">
+<body class="quiz-page" data-background-music="off">
   <div class="confetti"></div>
-  <button class="mute-button" id="mute-button" type="button" aria-label="Aktifkan atau matikan audio">🔊</button>
   <main class="game-shell" id="game">
     <div class="loading">Memuat kuis...</div>
   </main>
@@ -20,11 +19,15 @@
       answerUrl: "{% url 'quiz:answer' session.pk %}",
       joinUrlTemplate: "{% url 'quiz:join' 0 %}",
       logoUrl: "{% static 'quiz/images/widyodaya-logo.png' %}",
+      winnerMascotUrl: "{% static 'quiz/images/mascot-kuis-widyodaya-winner.png' %}",
       giftLogoUrl: "{% static 'quiz/images/logo-hadiah.png' %}",
       coinLogoUrl: "{% static 'quiz/images/logo-koin-widyodaya.png' %}",
+      countdownSoundUrl: "{% static 'quiz/audio/countdown-3s.wav' %}",
+      correctSoundUrl: "{% static 'quiz/audio/answer-correct.wav' %}",
       csrfToken: "{{ csrf_token }}"
     };
   </script>
+  {% include "quiz/_background_audio.html" %}
   <script src="{% static 'quiz/js/quiz.js' %}"></script>
 </body>
 </html>

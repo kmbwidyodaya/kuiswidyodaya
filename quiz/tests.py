@@ -10,6 +10,18 @@ from .models import Answer, Participant, Question, QuizSession, SessionQuestion
 from .services import distribute_prizes, eligible_winners, sync_session
 
 
+class NoAvailableSessionTests(TestCase):
+    def test_homepage_shows_ended_screen_without_requesting_a_player_name(self):
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Kuis ini telah berakhir.')
+        self.assertContains(response, 'Sampai jumpa di sesi selanjutnya!')
+        self.assertContains(response, 'alt="Maskot Kuis Widyodaya"')
+        self.assertNotContains(response, 'Masukkan nama pemain')
+        self.assertFalse(Participant.objects.exists())
+
+
 class ScheduledSessionTests(TestCase):
     def setUp(self):
         self.question = Question.objects.create(
@@ -83,6 +95,51 @@ class ScheduledSessionTests(TestCase):
         self.assertEqual(payload['question_number'], 1)
         participant.refresh_from_db()
         self.assertEqual(participant.status, Participant.Status.ACTIVE)
+
+    def test_status_refreshes_server_time_when_payload_is_cached(self):
+        status_url = f'/api/session/{self.session.pk}/status/'
+        self.client.get(status_url)
+        cached_payload = cache.get(f'quiz-status-{self.session.pk}')
+        cached_payload['server_time'] = '2000-01-01T00:00:00+00:00'
+        cache.set(f'quiz-status-{self.session.pk}', cached_payload, timeout=60)
+
+        payload = self.client.get(status_url).json()
+
+        self.assertGreater(
+            datetime.datetime.fromisoformat(payload['server_time']),
+            datetime.datetime.fromisoformat('2000-01-01T00:00:00+00:00'),
+        )
+
+    def test_status_reports_duration_of_current_question_or_reveal_phase(self):
+        now = timezone.now()
+        self.session.status = QuizSession.Status.LIVE
+        self.session.phase = QuizSession.Phase.QUESTION
+        self.session.starts_at = now - datetime.timedelta(seconds=1)
+        self.session.phase_ends_at = now + datetime.timedelta(seconds=10)
+        self.session.question_seconds = 12
+        self.session.save()
+        session_question = self.session.session_questions.get()
+        session_question.question_seconds = 17
+        session_question.reveal_seconds = 6
+        session_question.save()
+        cache.delete(f'quiz-status-{self.session.pk}')
+
+        question_payload = self.client.get(
+            f'/api/session/{self.session.pk}/status/'
+        ).json()
+
+        self.assertEqual(question_payload['phase_duration_seconds'], 17)
+
+        self.session.phase = QuizSession.Phase.REVEAL
+        self.session.phase_ends_at = now + datetime.timedelta(seconds=5)
+        self.session.save(update_fields=['phase', 'phase_ends_at'])
+        cache.delete(f'quiz-status-{self.session.pk}')
+
+        reveal_payload = self.client.get(
+            f'/api/session/{self.session.pk}/status/'
+        ).json()
+
+        self.assertEqual(reveal_payload['phase_duration_seconds'], 6)
 
     def test_new_question_order_appends_automatically_and_durations_are_optional(self):
         question = Question.objects.create(
@@ -388,5 +445,5 @@ class PrizeDistributionTests(TestCase):
         response = self.client.post('/', {'name': 'Pemain Terlambat'})
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Belum ada sesi kuis yang tersedia')
+        self.assertContains(response, 'Kuis ini telah berakhir.')
         self.assertFalse(Participant.objects.filter(name='Pemain Terlambat').exists())

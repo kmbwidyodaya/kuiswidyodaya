@@ -7,7 +7,7 @@
   <title>Masuk Kuis Widyodaya</title>
   <link rel="stylesheet" href="{% static 'quiz/css/app.css' %}">
 </head>
-<body class="entry-page">
+<body class="entry-page" data-background-music="on">
   <main class="entry-card">
     <img class="game-logo entry-logo" src="{% static 'quiz/images/widyodaya-logo.png' %}" alt="Kuis Widyodaya">
     <h1>Siap menjawab?</h1>
@@ -32,5 +32,6 @@
       button.textContent = 'Menghubungkan...';
     });
   </script>
+  {% include "quiz/_background_audio.html" %}
 </body>
 </html>

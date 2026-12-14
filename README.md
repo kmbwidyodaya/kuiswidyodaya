@@ -26,6 +26,8 @@ Aplikasi kuis multiplayer berbasis Django untuk 200 pemain aktif.
 
 Buka `http://127.0.0.1:8000/`. Kelola jadwal, soal, urutan soal, hadiah, dan peserta di `http://127.0.0.1:8000/admin/`. Total hadiah dan koin yang diterima peserta disimpan sebagai bilangan bulat; pembagian hadiah utama yang menghasilkan pecahan dibulatkan ke bawah. Peserta yang gugur karena salah menjawab mendapat 10 koin untuk tiap soal yang dijawab benar, dan jumlahnya dicatat bersama pada `Prize earned`. Daftar soal sesi tidak menampilkan baris kosong otomatis—klik `Add another Session question` untuk menambah soal. Nomor `Order` terisi otomatis berurutan saat baris ditambahkan. Kolom `Phase` pada sesi berupa dropdown: Lobby (menunggu mulai), Question (menjawab), Reveal (pembahasan), dan Finished (selesai); fase tetap diperbarui otomatis oleh jadwal. Di pengaturan sesi, `Durasi tampil opsi (detik)` menentukan kapan opsi dibuka sebelum waktu menjawab habis (default 5 detik); isi `0` untuk menampilkan opsi sejak awal.
 
+Jika tidak ada sesi yang sedang berlangsung atau dijadwalkan, halaman utama langsung menampilkan informasi bahwa kuis telah berakhir beserta maskot, tanpa meminta nama pemain.
+
 ## Main dari perangkat lain di jaringan yang sama
 
 1. Sambungkan komputer server dan perangkat pemain ke Wi-Fi/router yang sama.

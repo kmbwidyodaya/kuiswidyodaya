@@ -35,19 +35,23 @@ def nearest_session():
 
 
 def entry(request):
+    session = nearest_session()
+    if session:
+        session = sync_session(session.pk)
+        if session.status == QuizSession.Status.FINISHED:
+            session = nearest_session()
+            if session:
+                session = sync_session(session.pk)
+
+    if not session:
+        return render(request, 'quiz/ended.html')
+
     if request.method == 'POST':
         name = request.POST.get('name', '').strip()
         if not name:
             return render(request, 'quiz/entry.html', {'error': 'Nama pemain wajib diisi.'})
         if len(name) > 80:
             return render(request, 'quiz/entry.html', {'error': 'Nama maksimal 80 karakter.'})
-        session = nearest_session()
-        if not session:
-            return render(
-                request,
-                'quiz/entry.html',
-                {'error': 'Belum ada sesi kuis yang tersedia. Silakan coba lagi nanti.'},
-            )
         session = sync_session(session.pk)
         if session.status == QuizSession.Status.FINISHED:
             return render(
@@ -138,8 +142,8 @@ def status(request, session_id):
             'status': session.status,
             'phase': session.phase,
             'current_question_index': session.current_question_index,
-            'server_time': timezone.now().isoformat(),
             'phase_ends_at': session.phase_ends_at.isoformat() if session.phase_ends_at else None,
+            'phase_duration_seconds': None,
             'starts_at': session.starts_at.isoformat(),
             'option_reveal_seconds': session.option_reveal_seconds,
             'total_prize': str(session.total_prize),
@@ -156,7 +160,16 @@ def status(request, session_id):
         questions = list(sq)
         if questions and session.status != QuizSession.Status.SCHEDULED:
             index = min(session.current_question_index, len(questions) - 1)
-            current = questions[index].question
+            current_session_question = questions[index]
+            current = current_session_question.question
+            if session.phase == QuizSession.Phase.QUESTION:
+                payload['phase_duration_seconds'] = (
+                    current_session_question.question_seconds or session.question_seconds
+                )
+            elif session.phase == QuizSession.Phase.REVEAL:
+                payload['phase_duration_seconds'] = (
+                    current_session_question.reveal_seconds or session.reveal_seconds
+                )
             payload.update({
                 'question_number': index + 1,
                 'question_total': len(questions),
@@ -223,6 +236,7 @@ def status(request, session_id):
             if answer and (session.phase == QuizSession.Phase.REVEAL or session.status == QuizSession.Status.FINISHED):
                 personal['answer_correct'] = answer.option == current.question.correct_option
     payload = payload.copy()
+    payload['server_time'] = timezone.now().isoformat()
     payload['player'] = personal
     return JsonResponse(payload)
 

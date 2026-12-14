@@ -1,20 +1,24 @@
 (function () {
   const config = window.QUIZ_CONFIG;
   const game = document.getElementById('game');
-  const muteButton = document.getElementById('mute-button');
   const lockIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 1 1 8 0v3"></path></svg>';
   const coinIcon = `<img class="coin-icon" src="${escapeHtml(config.coinLogoUrl)}" alt="">`;
-  let muted = localStorage.getItem('quizMuted') === 'true';
+  const soundPlayers = {};
   let audioContext = null;
-  let bgmTimer = null;
+  let isActivePlayer = false;
+  let timerIsQuestionPhase = false;
+  let countdownPhaseKey = '';
+  let countdownSoundPlayed = false;
   let lastSfxKey = '';
   let lastPhaseKey = '';
   let lastRenderSignature = null;
   let lobbyCountdownTarget = null;
   let lobbyServerOffset = 0;
   let lobbyCountdownTimer = null;
-
-  muteButton.textContent = muted ? '🔇' : '🔊';
+  let statusRequestInFlight = false;
+  let serverClockOffsetMs = null;
+  let timerDeadlineMs = null;
+  let timerDurationSeconds = 10;
 
   function ensureAudio() {
     if (!audioContext) {
@@ -25,7 +29,7 @@
   }
 
   function tone(frequency, duration, volume, delay) {
-    if (muted || !audioContext) return;
+    if (!audioContext) return;
     const oscillator = audioContext.createOscillator();
     const gain = audioContext.createGain();
     oscillator.frequency.value = frequency;
@@ -39,38 +43,37 @@
   }
 
   function playCorrect() {
-    ensureAudio();
-    tone(523, .16, .08, 0); tone(659, .16, .08, .12); tone(784, .25, .08, .24);
+    playSound('correct');
+  }
+
+  function playCountdown() {
+    playSound('countdown');
+  }
+
+  function playSound(name) {
+    if (!isActivePlayer) return;
+    const url = name === 'countdown' ? config.countdownSoundUrl : config.correctSoundUrl;
+    if (!url) return;
+
+    let sound = soundPlayers[name];
+    if (!sound) {
+      sound = new Audio(url);
+      sound.preload = 'auto';
+      sound.volume = .75;
+      soundPlayers[name] = sound;
+    }
+    sound.currentTime = 0;
+    const playback = sound.play();
+    if (playback && typeof playback.catch === 'function') {
+      playback.catch(error => console.warn(`Gagal memutar suara ${name}:`, error));
+    }
   }
 
   function playWrong() {
+    if (!isActivePlayer) return;
     ensureAudio();
     tone(220, .22, .08, 0); tone(174, .32, .08, .18);
   }
-
-  function startBgm() {
-    if (bgmTimer || muted) return;
-    ensureAudio();
-    let step = 0;
-    bgmTimer = setInterval(() => {
-      if (muted) return;
-      tone([261, 329, 392, 329][step++ % 4], .35, .018);
-    }, 900);
-  }
-
-  muteButton.addEventListener('click', () => {
-    muted = !muted;
-    localStorage.setItem('quizMuted', String(muted));
-    muteButton.textContent = muted ? '🔇' : '🔊';
-    if (muted && bgmTimer) {
-      clearInterval(bgmTimer);
-      bgmTimer = null;
-    } else if (!muted) startBgm();
-  });
-  document.addEventListener('pointerdown', () => {
-    ensureAudio();
-    startBgm();
-  }, { once: true });
 
   function formatCountdown(seconds) {
     const value = Math.max(0, Math.ceil(seconds));
@@ -117,16 +120,41 @@
 
   window.addEventListener('resize', fitGameViewport);
 
+  function syncServerClock(serverTime, receivedAt) {
+    const serverTimestamp = Date.parse(serverTime);
+    if (!Number.isFinite(serverTimestamp)) return;
+
+    const sampledOffset = serverTimestamp - receivedAt;
+    if (serverClockOffsetMs === null) {
+      serverClockOffsetMs = sampledOffset;
+      return;
+    }
+
+    const correction = sampledOffset - serverClockOffsetMs;
+    serverClockOffsetMs += Math.max(-50, Math.min(50, correction));
+  }
+
+  function estimatedServerTime() {
+    return serverClockOffsetMs === null
+      ? Date.now()
+      : performance.now() + serverClockOffsetMs;
+  }
+
   async function fetchStatus() {
+    if (statusRequestInFlight) return;
+    statusRequestInFlight = true;
     try {
       const response = await fetch(config.statusUrl, { headers: { 'Cache-Control': 'no-cache' } });
       if (!response.ok) throw new Error('Gagal memuat status');
       const data = await response.json();
+      syncServerClock(data.server_time, performance.now());
       render(data);
     } catch (error) {
       lastRenderSignature = null;
       game.innerHTML = '<div class="lobby-card"><h2>Gagal memuat kuis</h2><p>Coba muat ulang halaman.</p></div>';
       fitGameViewport();
+    } finally {
+      statusRequestInFlight = false;
     }
   }
 
@@ -169,11 +197,30 @@
   }
 
   function render(data) {
+    if (typeof window.setQuizBackgroundMusicEnabled === 'function') {
+      window.setQuizBackgroundMusicEnabled(
+        data.status === 'SCHEDULED' || data.status === 'FINISHED'
+      );
+    }
+    const parsedDeadline = data.phase_ends_at ? Date.parse(data.phase_ends_at) : NaN;
+    timerDeadlineMs = Number.isFinite(parsedDeadline) ? parsedDeadline : null;
+    const nextCountdownPhaseKey = `${data.session_id}-${data.question_number}-${data.phase}`;
+    if (nextCountdownPhaseKey !== countdownPhaseKey) {
+      countdownPhaseKey = nextCountdownPhaseKey;
+      countdownSoundPlayed = false;
+    }
+    timerIsQuestionPhase = data.phase === 'QUESTION';
+    isActivePlayer = Boolean(data.player && data.player.status === 'ACTIVE');
+    const reportedDuration = Number(data.phase_duration_seconds);
+    timerDurationSeconds = Number.isFinite(reportedDuration) && reportedDuration > 0
+      ? reportedDuration
+      : 10;
+
     const renderState = { ...data };
     delete renderState.server_time;
     const renderSignature = JSON.stringify(renderState);
     if (renderSignature === lastRenderSignature) {
-      updateCurrentTimer(data);
+      updateCurrentTimer();
       return;
     }
     lastRenderSignature = renderSignature;
@@ -202,8 +249,8 @@
           <section class="lobby-card">
             <h1>Total Hadiah Sesi Berikutnya</h1>
             <div class="lobby-prize">
-              <strong>${Number(data.total_prize).toLocaleString('id-ID')}</strong>
               ${coinIcon}
+              <strong>${Number(data.total_prize).toLocaleString('id-ID')}</strong>
             </div>
             <h2>Sesi Dimulai Dalam</h2>
             <div class="countdown">
@@ -245,6 +292,7 @@
             <button class="result-reminder-button" type="submit">Main Sekarang</button>
           </form>`
         : '<div class="next-session-reminder">Sesi berikutnya belum dijadwalkan</div>';
+      const winnerMascotMarkup = `<img class="winner-mascot" src="${escapeHtml(config.winnerMascotUrl)}" alt="Maskot Kuis Widyodaya membawa piala">`;
       let content;
       if (winner) {
         content = `
@@ -267,6 +315,7 @@
                 <span>${Number(data.winners_count).toLocaleString('id-ID')} dari ${Number(data.total_players).toLocaleString('id-ID')} pemain</span>
               </section>
             </div>
+            ${winnerMascotMarkup}
             ${nextSessionMarkup}
           </div>`;
       } else {
@@ -309,9 +358,9 @@
 
     document.body.classList.remove('is-winner');
     const active = player.status === 'ACTIVE';
-    const phaseEnd = new Date(data.phase_ends_at);
-    const serverNow = new Date(data.server_time);
-    const remain = Math.max(0, (phaseEnd - serverNow) / 1000);
+    const remain = timerDeadlineMs === null
+      ? 0
+      : Math.max(0, (timerDeadlineMs - estimatedServerTime()) / 1000);
     const optionsRevealed = data.options_revealed !== false;
     const progress = data.question_total ? Array.from({length: data.question_total}, (_, i) =>
       `<i class="${i < data.question_number ? 'done' : ''}"></i>`).join('') : '';
@@ -352,6 +401,13 @@
               ? 'Kamu Terlambat! Datang sebelum sesi berikutnya dimulai untuk bermain Kuis'
               : 'Tonton sampai akhir kuis untuk dapat <strong>Koin Widyodaya/Voucher</strong>'}</div>
         </div>`;
+    const explanationBanner = data.phase === 'REVEAL' && data.explanation
+      ? `<div class="explanation-banner" role="status">
+          <span class="explanation-info" aria-hidden="true">i</span>
+          <span class="explanation-bulb" aria-hidden="true">💡</span>
+          <span class="explanation-copy">${escapeHtml(data.explanation)}</span>
+        </div>`
+      : '';
 
     game.innerHTML = `${logoMarkup}
       <div class="top-panel ${active ? '' : 'spectator-panel'}">
@@ -366,6 +422,7 @@
           <div class="timer-ring" id="timer">${Math.ceil(remain)}</div>
           <div class="timer-track"><i id="timer-bar" style="width:${Math.max(0, Math.min(100, remain * 10))}%"></i></div>
         </div>` : ''}
+        ${explanationBanner}
         <h2>${escapeHtml(data.question || '')}</h2>
         ${!active ? `<div class="spectator-lock">${lockIcon}<strong>Hanya pemain aktif yang bisa menjawab</strong></div>` : ''}
         ${optionsRevealed
@@ -374,7 +431,6 @@
               <span class="options-ready-dots" aria-hidden="true"><i></i><i></i><i></i></span>
               <strong>Siap-siap pilih jawaban...</strong>
             </div>`}
-        ${data.phase === 'REVEAL' ? `<div class="explanation"><strong>Jawaban benar: ${data.correct_option}</strong><br>${escapeHtml(data.explanation || '')}</div>` : ''}
         ${data.phase === 'REVEAL' || !active ? `<div class="next-question" id="next-question">${data.question_number >= data.question_total ? 'Sesi selesai dalam' : 'Soal berikutnya dalam'} <strong id="next-question-time">${Math.ceil(remain)}</strong> detik</div>` : ''}
       </section>`;
 
@@ -382,7 +438,7 @@
     document.querySelectorAll('.option:not(:disabled)').forEach(button => {
       button.addEventListener('click', () => submitAnswer(button.dataset.option, button));
     });
-    startClientTimer(remain);
+    startClientTimer();
 
     if (data.phase === 'REVEAL' && player.answer != null) {
       const sfxKey = `${data.session_id}-${data.question_number}-reveal`;
@@ -393,33 +449,33 @@
     }
   }
 
-  function updateCurrentTimer(data) {
-    if (!data.phase_ends_at) return;
-    const seconds = Math.max(
-      0,
-      (Date.parse(data.phase_ends_at) - Date.parse(data.server_time)) / 1000
-    );
+  function updateCurrentTimer() {
+    if (timerDeadlineMs === null) return;
+    const seconds = Math.max(0, (timerDeadlineMs - estimatedServerTime()) / 1000);
     const timer = document.getElementById('timer');
     const bar = document.getElementById('timer-bar');
     const nextTime = document.getElementById('next-question-time');
     if (timer) timer.textContent = Math.ceil(seconds);
-    if (bar) bar.style.width = `${Math.max(0, Math.min(100, seconds * 10))}%`;
+    if (bar) {
+      bar.style.width = `${Math.max(0, Math.min(100, seconds / timerDurationSeconds * 100))}%`;
+    }
     if (nextTime) nextTime.textContent = Math.ceil(seconds);
+    if (
+      timerIsQuestionPhase &&
+      isActivePlayer &&
+      !countdownSoundPlayed &&
+      seconds <= 3 &&
+      seconds > 2
+    ) {
+      countdownSoundPlayed = true;
+      playCountdown();
+    }
   }
 
-  function startClientTimer(initialSeconds) {
-    const timer = document.getElementById('timer');
-    const bar = document.getElementById('timer-bar');
-    const nextTime = document.getElementById('next-question-time');
-    let seconds = initialSeconds;
+  function startClientTimer() {
     clearInterval(window.quizTimer);
-    window.quizTimer = setInterval(() => {
-      seconds -= .25;
-      if (timer) timer.textContent = Math.max(0, Math.ceil(seconds));
-      if (bar) bar.style.width = `${Math.max(0, seconds * 10)}%`;
-      if (nextTime) nextTime.textContent = Math.max(0, Math.ceil(seconds));
-      if (seconds <= 0) clearInterval(window.quizTimer);
-    }, 250);
+    updateCurrentTimer();
+    window.quizTimer = setInterval(updateCurrentTimer, 100);
   }
 
   function escapeHtml(value) {

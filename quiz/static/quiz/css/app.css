@@ -20,8 +20,8 @@ html { height: 100%; }
   box-shadow: 0 18px 50px rgba(90, 31, 0, .22); text-align: center;
 }
 .game-logo {
-  display: block; width: min(100%, 380px); aspect-ratio: 1.75 / 1;
-  object-fit: cover; object-position: center; margin-left: auto; margin-right: auto;
+  display: block; width: min(100%, 380px); height: auto;
+  object-fit: contain; object-position: center; margin-left: auto; margin-right: auto;
 }
 .entry-logo { margin-bottom: 8px; }
 .brand { color: var(--orange); font-size: 34px; font-weight: 900; }
@@ -57,14 +57,8 @@ html { height: 100%; }
   display: grid; align-content: start;
   padding: 10px 12px;
 }
-.quiz-page.is-lobby .mute-button { display: none; }
 .lobby-logo { margin-bottom: 4px; }
 .gameplay-logo { width: min(230px, 70%); margin-bottom: 4px; }
-.mute-button {
-  position: fixed; right: 14px; top: 14px; z-index: 10; width: 46px; height: 46px;
-  border: 0; border-radius: 50%; background: rgba(255,255,255,.95); font-size: 20px; cursor: pointer;
-  box-shadow: 0 4px 14px rgba(70,40,0,.18);
-}
 .top-panel, .score-panel, .result-card, .question-card {
   background: rgba(255,255,255,.98); border-radius: 18px; box-shadow: 0 8px 24px rgba(110,50,0,.12);
 }
@@ -155,7 +149,20 @@ html { height: 100%; }
   color: #737373; font-size: 14px; font-weight: 700;
 }
 .spectator-lock svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.explanation { margin-top: 14px; background: #fff7df; border-radius: 10px; padding: 12px; color: #7d5b13; }
+.explanation-banner {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin-bottom: 14px; padding: 11px 13px; border-radius: 12px;
+  background: #fff9f2; color: #43372f; text-align: left;
+  font-size: 14px; line-height: 1.45;
+  box-shadow: inset 0 0 0 1px rgba(219, 104, 67, .1);
+}
+.explanation-info {
+  display: grid; place-items: center; flex: 0 0 19px; width: 19px; height: 19px;
+  margin-top: 1px; border: 2px solid #e45b43; border-radius: 50%;
+  color: #e45b43; font-size: 12px; font-weight: 900; line-height: 1;
+}
+.explanation-bulb { flex: 0 0 auto; font-size: 16px; line-height: 1.3; }
+.explanation-copy { min-width: 0; white-space: pre-line; }
 .next-question {
   margin-top: 12px; padding-top: 12px; border-top: 1px solid #edf1f5;
   color: #687887; font-size: 14px; font-weight: 700;
@@ -229,6 +236,18 @@ html { height: 100%; }
 .winner-stats span {
   color: #1762b7; font-size: clamp(11px, 3vw, 15px); font-weight: 900; line-height: 1.2;
 }
+.winner-mascot {
+  display: block; align-self: center; width: min(280px, 72%);
+  max-height: min(270px, 34vh); object-fit: contain; margin: 0 auto;
+  animation: winner-mascot-enter .9s cubic-bezier(.16, .76, .33, 1) both;
+}
+@keyframes winner-mascot-enter {
+  from { opacity: 0; transform: translateX(-100vw); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .winner-mascot { animation: none; }
+}
 .eliminated-results { width: 100%; }
 .result-card.eliminated-result {
   margin: 8px 0 0; padding: 18px 16px; border-radius: 16px;
@@ -296,6 +315,41 @@ html { height: 100%; }
 .result-card h2 { margin: 8px 0; }
 .earned { color: #ffd43a; font-size: 42px; font-weight: 900; }
 .loading { color: white; text-align: center; padding-top: 40vh; }
+.ended-page {
+  height: 100vh; height: 100dvh; min-height: 0; overflow: hidden;
+  display: flex; align-items: center; padding: clamp(12px, 3vh, 24px) 16px;
+  background: linear-gradient(180deg, #ff7b0d 0%, #fa4a2a 100%);
+}
+.ended-shell {
+  width: min(520px, 100%); max-height: 100%; margin: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(8px, 2vh, 18px); text-align: center;
+}
+.ended-logo { width: min(340px, 78%); max-height: 25vh; }
+.ended-card {
+  position: relative; width: 100%; aspect-ratio: 1.42; flex: 0 1 auto;
+  min-height: 0; overflow: hidden; border-radius: 16px;
+  background: linear-gradient(180deg, #fff4e3 0%, #f9e4d7 100%);
+}
+.ended-message {
+  position: absolute; top: 11%; left: 50%; transform: translateX(-50%);
+  width: min(80%, 500px); padding: 18px 14px; border-radius: 36px;
+  background: #fff; color: #242a30;
+}
+.ended-message::after {
+  content: ""; position: absolute; bottom: -15px; left: 28%; width: 28px; height: 28px;
+  background: #fff; transform: translateX(-50%) rotate(45deg);
+}
+.ended-message h1, .ended-message p {
+  margin: 0; font-size: clamp(16px, 4.2vw, 24px); line-height: 1.3;
+}
+.ended-message h1 { font-weight: 700; }
+.ended-message p { font-weight: 600; }
+.ended-mascot {
+  position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%);
+  width: clamp(150px, 30vw, 190px); max-height: 42%;
+  object-fit: contain;
+}
 .confetti { position: fixed; inset: 0; pointer-events: none; opacity: .25; background-image: radial-gradient(circle,#fff 3px,transparent 3px),radial-gradient(circle,#ffd43a 3px,transparent 3px); background-size: 80px 80px,110px 110px; background-position: 10px 20px,30px 70px; }
 @media (max-width: 420px) {
   .game-shell { padding-left: 10px; padding-right: 10px; }
@@ -336,7 +390,9 @@ html { height: 100%; }
   .option .letter { width: 28px; height: 28px; }
   .option .answer-label { font-size: 12px; }
   .spectator-lock { margin: -3px 0 6px; padding: 6px 8px; font-size: 12px; }
-  .explanation { margin-top: 9px; padding: 9px; font-size: 14px; }
+  .explanation-banner { gap: 6px; margin-bottom: 9px; padding: 9px 10px; font-size: 13px; }
+  .explanation-info { flex-basis: 17px; width: 17px; height: 17px; font-size: 11px; }
+  .explanation-bulb { font-size: 15px; }
   .next-question { margin-top: 8px; padding-top: 8px; font-size: 12px; }
   .result-card { margin-top: 8px; padding: 16px; }
   .earned { font-size: 34px; }
