@@ -2,42 +2,52 @@
   const audio = document.getElementById('quiz-background-audio');
   if (!audio) return;
 
-  let enabled = document.body.dataset.backgroundMusic !== 'off';
+  let mode = 'off';
   let playPending = false;
+  let playAttempt = 0;
 
   function startAudio() {
-    if (!enabled || !audio.paused || playPending) return;
+    if (mode === 'off' || !audio.paused || playPending) return;
     playPending = true;
+    const currentAttempt = ++playAttempt;
     const playback = audio.play();
     if (!playback || typeof playback.then !== 'function') {
       playPending = false;
       return;
     }
     playback.then(() => {
+      if (currentAttempt !== playAttempt) return;
       playPending = false;
-      if (!enabled) audio.pause();
+      if (mode === 'off') audio.pause();
     }).catch(error => {
+      if (currentAttempt !== playAttempt) return;
       playPending = false;
-      if (enabled && error.name !== 'NotAllowedError') {
+      if (mode !== 'off' && error.name !== 'NotAllowedError') {
         console.warn('Gagal memutar backsound kuis:', error);
       }
     });
   }
 
-  function setEnabled(value) {
-    const nextEnabled = Boolean(value);
-    if (enabled === nextEnabled) return;
-    enabled = nextEnabled;
-    if (enabled) {
-      startAudio();
-    } else {
-      audio.pause();
+  function setMode(nextMode) {
+    const validMode = ['background', 'quiz', 'off'].includes(nextMode) ? nextMode : 'off';
+    if (mode === validMode) return;
+
+    mode = validMode;
+    playAttempt += 1;
+    playPending = false;
+    audio.pause();
+    if (mode === 'off') {
       audio.currentTime = 0;
+      return;
     }
+
+    audio.src = mode === 'quiz' ? audio.dataset.quizSrc : audio.dataset.backgroundSrc;
+    audio.load();
+    startAudio();
   }
 
-  window.setQuizBackgroundMusicEnabled = setEnabled;
-  document.addEventListener('pointerdown', startAudio, { once: true });
-  document.addEventListener('keydown', startAudio, { once: true });
-  startAudio();
+  window.setQuizBackgroundMusicMode = setMode;
+  document.addEventListener('pointerdown', startAudio);
+  document.addEventListener('keydown', startAudio);
+  setMode(document.body.dataset.backgroundMusic === 'off' ? 'off' : 'background');
 })();

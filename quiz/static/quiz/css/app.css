@@ -120,7 +120,7 @@ html { height: 100%; }
   display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; color: #43515e;
   font-size: 17px; cursor: pointer;
 }
-.option .letter { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #edf3f8; color: #567083; font-weight: 800; }
+.option .letter { width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; background: #edf3f8; color: #567083; font-weight: 800; }
 .option.selected { border-color: #2e7ac5; background: #e7f2ff; color: #245f9f; }
 .option.correct { border-color: #16a562; background: #dcf8e8; color: #167348; }
 .option.wrong { border-color: #df6b61; background: #fff0ee; color: #a22d25; }

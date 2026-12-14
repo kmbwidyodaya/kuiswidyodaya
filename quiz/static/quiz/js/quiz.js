@@ -4,7 +4,6 @@
   const lockIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 1 1 8 0v3"></path></svg>';
   const coinIcon = `<img class="coin-icon" src="${escapeHtml(config.coinLogoUrl)}" alt="">`;
   const soundPlayers = {};
-  let audioContext = null;
   let isActivePlayer = false;
   let timerIsQuestionPhase = false;
   let countdownPhaseKey = '';
@@ -20,28 +19,6 @@
   let timerDeadlineMs = null;
   let timerDurationSeconds = 10;
 
-  function ensureAudio() {
-    if (!audioContext) {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (AudioContext) audioContext = new AudioContext();
-    }
-    if (audioContext && audioContext.state === 'suspended') audioContext.resume();
-  }
-
-  function tone(frequency, duration, volume, delay) {
-    if (!audioContext) return;
-    const oscillator = audioContext.createOscillator();
-    const gain = audioContext.createGain();
-    oscillator.frequency.value = frequency;
-    oscillator.type = 'sine';
-    gain.gain.setValueAtTime(volume, audioContext.currentTime + (delay || 0));
-    gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + (delay || 0) + duration);
-    oscillator.connect(gain);
-    gain.connect(audioContext.destination);
-    oscillator.start(audioContext.currentTime + (delay || 0));
-    oscillator.stop(audioContext.currentTime + (delay || 0) + duration);
-  }
-
   function playCorrect() {
     playSound('correct');
   }
@@ -50,9 +27,14 @@
     playSound('countdown');
   }
 
-  function playSound(name) {
-    if (!isActivePlayer) return;
-    const url = name === 'countdown' ? config.countdownSoundUrl : config.correctSoundUrl;
+  function playSound(name, allowSpectator = false) {
+    if (!isActivePlayer && !allowSpectator) return;
+    const soundUrls = {
+      countdown: config.countdownSoundUrl,
+      correct: config.correctSoundUrl,
+      incorrect: config.incorrectSoundUrl,
+    };
+    const url = soundUrls[name];
     if (!url) return;
 
     let sound = soundPlayers[name];
@@ -70,9 +52,7 @@
   }
 
   function playWrong() {
-    if (!isActivePlayer) return;
-    ensureAudio();
-    tone(220, .22, .08, 0); tone(174, .32, .08, .18);
+    playSound('incorrect', true);
   }
 
   function formatCountdown(seconds) {
@@ -197,10 +177,13 @@
   }
 
   function render(data) {
-    if (typeof window.setQuizBackgroundMusicEnabled === 'function') {
-      window.setQuizBackgroundMusicEnabled(
-        data.status === 'SCHEDULED' || data.status === 'FINISHED'
-      );
+    if (typeof window.setQuizBackgroundMusicMode === 'function') {
+      const musicMode = data.status === 'LIVE'
+        ? 'quiz'
+        : data.status === 'SCHEDULED' || data.status === 'FINISHED'
+          ? 'background'
+          : 'off';
+      window.setQuizBackgroundMusicMode(musicMode);
     }
     const parsedDeadline = data.phase_ends_at ? Date.parse(data.phase_ends_at) : NaN;
     timerDeadlineMs = Number.isFinite(parsedDeadline) ? parsedDeadline : null;
