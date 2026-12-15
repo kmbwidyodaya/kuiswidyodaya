@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from .models import Answer, Participant, Question, QuizSession, SessionQuestion
 from .services import distribute_prizes, eligible_winners, sync_session
+from .views import format_waiting_room_datetime
 
 
 class NoAvailableSessionTests(TestCase):
@@ -127,6 +128,10 @@ class ResetSessionAnswersAdminTests(TestCase):
         self.assertTrue(Answer.objects.filter(session_question__session=self.session).exists())
 
 
+@override_settings(STORAGES={
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
 class ScheduledSessionTests(TestCase):
     def setUp(self):
         self.question = Question.objects.create(
@@ -149,6 +154,41 @@ class ScheduledSessionTests(TestCase):
             session=self.session,
             question=self.question,
             order=1,
+        )
+
+    def test_more_than_twenty_four_hours_shows_waiting_room(self):
+        future_start = timezone.now() + datetime.timedelta(days=2)
+        future_start = future_start.replace(hour=18, minute=0, second=0, microsecond=0)
+        self.session.starts_at = future_start
+        self.session.save(update_fields=['starts_at'])
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'quiz/waiting_room.html')
+        self.assertContains(response, 'Nantikan sesi Kuis Widyodaya selanjutnya')
+        self.assertContains(response, format_waiting_room_datetime(future_start))
+        self.assertContains(response, 'mascot-kuis-widyodaya-loading.png')
+
+    def test_less_than_twenty_four_hours_shows_entry_form(self):
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'quiz/entry.html')
+        self.assertContains(response, 'Masukkan nama pemain')
+
+    def test_registration_is_not_available_more_than_twenty_four_hours(self):
+        self.session.starts_at = timezone.now() + datetime.timedelta(days=2)
+        self.session.save(update_fields=['starts_at'])
+
+        response = self.client.post('/', {'name': 'Peserta Terlalu Awal'})
+
+        self.assertTemplateUsed(response, 'quiz/waiting_room.html')
+        self.assertFalse(
+            Participant.objects.filter(
+                session=self.session,
+                name='Peserta Terlalu Awal',
+            ).exists()
         )
 
     def test_join_before_start_is_active_and_stays_scheduled(self):

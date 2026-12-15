@@ -1,0 +1,22 @@
+{% load static %}
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Menunggu Kuis Widyodaya</title>
+  <link rel="stylesheet" href="{% static 'quiz/css/app.css' %}">
+</head>
+<body class="waiting-room-page" data-background-music="background">
+  <main class="waiting-room-shell">
+    <img class="waiting-room-logo" src="{% static 'quiz/images/widyodaya-logo.png' %}" alt="Kuis Widyodaya">
+    <div class="waiting-room-character">
+      <div class="waiting-room-bubble">
+        Nantikan sesi Kuis Widyodaya selanjutnya {{ waiting_room_datetime }}
+      </div>
+      <img class="waiting-room-mascot" src="{% static 'quiz/images/mascot-kuis-widyodaya-loading.png' %}" alt="Maskot Kuis Widyodaya">
+    </div>
+  </main>
+  {% include "quiz/_background_audio.html" %}
+</body>
+</html>

@@ -34,6 +34,28 @@ def nearest_session():
     return None
 
 
+def format_waiting_room_datetime(starts_at):
+    local_starts_at = timezone.localtime(starts_at)
+    month_names = (
+        'Januari',
+        'Februari',
+        'Maret',
+        'April',
+        'Mei',
+        'Juni',
+        'Juli',
+        'Agustus',
+        'September',
+        'Oktober',
+        'November',
+        'Desember',
+    )
+    return (
+        f'{local_starts_at.day} {month_names[local_starts_at.month - 1]} '
+        f'{local_starts_at.year}, {local_starts_at:%H:%M} WIB'
+    )
+
+
 def entry(request):
     session = nearest_session()
     if session:
@@ -45,6 +67,15 @@ def entry(request):
 
     if not session:
         return render(request, 'quiz/ended.html')
+
+    if (
+        session.status == QuizSession.Status.SCHEDULED
+        and session.starts_at - timezone.now() > timedelta(hours=24)
+    ):
+        return render(request, 'quiz/waiting_room.html', {
+            'session': session,
+            'waiting_room_datetime': format_waiting_room_datetime(session.starts_at),
+        })
 
     if request.method == 'POST':
         name = request.POST.get('name', '').strip()
@@ -98,7 +129,15 @@ def join_session(request, session_id):
     session = QuizSession.objects.select_for_update().get(pk=session_id)
     session = sync_session(session.pk)
     name = request.session.get('participant_name', '').strip()
-    if not name or len(name) > 80 or session.status == QuizSession.Status.FINISHED:
+    if (
+        not name
+        or len(name) > 80
+        or session.status == QuizSession.Status.FINISHED
+        or (
+            session.status == QuizSession.Status.SCHEDULED
+            and session.starts_at - timezone.now() > timedelta(hours=24)
+        )
+    ):
         return redirect('quiz:entry')
 
     participant, created = Participant.objects.get_or_create(

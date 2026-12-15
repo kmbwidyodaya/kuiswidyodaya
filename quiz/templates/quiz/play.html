@@ -10,7 +10,17 @@
 <body class="quiz-page" data-background-music="off">
   <div class="confetti"></div>
   <main class="game-shell" id="game">
-    <div class="loading">Memuat kuis...</div>
+    <div class="loading" role="status" aria-live="polite">
+      <button class="loading-back" type="button" aria-label="Kembali" onclick="history.back()">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15 4 7 12l8 8M7 12h13"></path>
+        </svg>
+      </button>
+      <img class="loading-mascot" src="{% static 'quiz/images/mascot-kuis-widyodaya-loading.png' %}" alt="Maskot Kuis Widyodaya sedang memuat kuis">
+      <div class="loading-progress" aria-label="Memuat kuis">
+        <span></span>
+      </div>
+    </div>
   </main>
   <script>
     window.QUIZ_CONFIG = {
