@@ -305,9 +305,9 @@
         document.body.classList.remove('is-winner');
         const survival = player.joined_late
           ? 'Kamu masuk terlambat dan menjadi penonton.'
-          : (player.eliminated_on_question
-            ? `Kamu bertahan sampai soal ${player.eliminated_on_question}.`
-            : 'Kamu belum menjawab semua soal dengan benar.');
+          : player.eliminated_on_question
+            ? `${player.eliminated_by_wrong_answer ? 'Kamu salah jawab' : 'Kamu tidak jawab'} di soal no. ${player.eliminated_on_question}.`
+            : 'Kamu belum menjawab semua soal dengan benar.';
         const winnerShare = data.winners_count
           ? Math.floor(Number(data.total_prize) / data.winners_count)
           : 0;

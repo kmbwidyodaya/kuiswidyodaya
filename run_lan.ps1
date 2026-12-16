@@ -25,7 +25,7 @@ if (-not $lanAddress) {
     throw 'No private IPv4 address found. Connect this computer to Wi-Fi or Ethernet and try again.'
 }
 
-$env:ALLOWED_HOSTS = "localhost,127.0.0.1,$lanAddress,.vercel.app"
+$env:ALLOWED_HOSTS = "localhost,127.0.0.1,$lanAddress,192.168.1.14,.vercel.app"
 Write-Host "Open http://$lanAddress`:8000/ from a device on the same network."
 Write-Host 'Press Ctrl+C to stop the server.'
 & $python (Join-Path $PSScriptRoot 'manage.py') runserver 0.0.0.0:8000

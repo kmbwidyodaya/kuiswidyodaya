@@ -139,7 +139,10 @@ html { height: 100%; }
 .timer-ring { width: 48px; height: 48px; border: 5px solid var(--blue); border-radius: 50%; display: grid; place-items: center; color: var(--blue); font-weight: 900; }
 .timer-track { height: 8px; flex: 1; background: #e7edf3; border-radius: 5px; overflow: hidden; }
 .timer-track i { display: block; height: 100%; background: var(--blue); transition: width .2s linear; }
-.question-card h2 { font-size: 21px; line-height: 1.35; margin: 8px 0 18px; }
+.question-card h2 {
+  font-size: 21px; line-height: 1.35; margin: 8px 0 18px;
+  -webkit-user-select: none; user-select: none;
+}
 .options { display: grid; gap: 10px; }
 .options-hidden-message {
   display: grid; place-items: center; align-content: center; gap: 15px;
@@ -178,8 +181,9 @@ html { height: 100%; }
 .option.wrong .answer-label { color: #b9362d; }
 .option .check, .option .wrong-mark {
   display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px;
-  border-radius: 50%; color: #fff; font-size: 13px; font-weight: 900; line-height: 1;
+  margin-left: auto; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 900; line-height: 1;
 }
+.option .answer-label + .check, .option .answer-label + .wrong-mark { margin-left: 0; }
 .option .check { background: #0ca45a; }
 .option .wrong-mark { background: #e83d59; }
 .option:disabled { cursor: default; }
